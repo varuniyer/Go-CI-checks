@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	gocichecks "Go-CI-checks"
+	gocichecks "github.com/varuniyer/Go-CI-checks"
 )
 
 // unprivilegedFlag selects the run as nobody, and repositoryName names the repository's copy in the work directory.

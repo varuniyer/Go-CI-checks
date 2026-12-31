@@ -6,11 +6,9 @@ Go-CI-checks is a Go package for the check command of a Go repository, the progr
 
 You need Go 1.27 or newer on Linux, and root for a run of a check.
 
-1. Clone this repository beside your repository, and name it in your repository's go.mod:
+1. Clone this repository beside your repository, because `WorkDirectory` copies `../Go-CI-checks`, and add the module to your repository's go.mod:
    ```
-   require Go-CI-checks v0.0.0
-
-   replace Go-CI-checks => ../Go-CI-checks
+   go get github.com/varuniyer/Go-CI-checks
    ```
 2. Write `check/main.go` as [this repository's](check/main.go) does: `ExitOnFailure` around a `WorkDirectory` and a `RunUnprivileged` for the first run, and `InParallel` over your checks for the unprivileged one.
 3. Run the check as root on a throwaway machine:
