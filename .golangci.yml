@@ -1,0 +1,61 @@
+version: "2"
+linters:
+  default: all
+  disable:
+    # golangci-lint marks these three deprecated.
+    - exhaustruct
+    - gomodguard
+    - wsl
+    # These eight require a definition that one place references.
+    - cyclop
+    - err113
+    - funlen
+    - gocognit
+    - gocyclo
+    - maintidx
+    - mnd
+    - nestif
+    # This one requires a literal to name the fields that it leaves at their zero values, which Go's types document
+    # as their defaults.
+    - exhaustruct_v5
+  settings:
+    depguard:
+      rules:
+        # Code that is neither a test nor an operator's or a build's tool imports the Go Project's packages (the
+        # standard library and the golang.org/x sub-repositories) and my own modules.
+        go-project-and-own-modules:
+          list-mode: strict
+          files:
+            - $all
+            - "!$test"
+            - "!**/vm-resource-commands/**/*.go"
+            - "!**/Diskey/benchmark/**/*.go"
+            - "!**/KMSign/**/*.go"
+            - "!**/systemcalls/*.go"
+            - "!**/system-calls/*.go"
+            - "!**/systemcalls_linux.go"
+          allow:
+            - $gostd
+            - golang.org/x/
+            - varuniyer.net/
+            - build-stage
+            - ca-bundle
+            - commands
+            - vm-resources
+          deny: &deny-unsafe
+            - pkg: unsafe$
+              desc: Call a typed wrapper of golang.org/x/sys/unix or of the repository's wrapper package.
+        # The wrapper package of a repository alone imports unsafe, so its files stand outside both lists.
+        tests-and-tools:
+          list-mode: lax
+          files:
+            - $test
+            - "**/vm-resource-commands/**/*.go"
+            - "**/Diskey/benchmark/**/*.go"
+            - "**/KMSign/**/*.go"
+            - "!**/systemcalls/*.go"
+            - "!**/system-calls/*.go"
+          deny: *deny-unsafe
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
