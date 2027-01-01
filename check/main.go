@@ -2,6 +2,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,36 +19,55 @@ func main() {
 			repository := filepath.Join(os.Args[2], repositoryName)
 			forEachArchitecture := func(log io.Writer, arguments ...string) error {
 				for _, architecture := range gochecker.Architectures {
-					if err := gochecker.Run(log, repository, []string{"GOARCH=" + architecture}, "go", arguments...); err != nil {
-						return err
+					err := gochecker.Run(log, repository, []string{"GOARCH=" + architecture}, "go", arguments...)
+					if err != nil {
+						return fmt.Errorf("for %s: %w", architecture, err)
 					}
 				}
+
 				return nil
 			}
+
 			return gochecker.InParallel([]gochecker.Check{
 				{Name: "static_checks", Body: func(log io.Writer) error {
-					if err := gochecker.Gofmt(log, repository); err != nil {
+					err := gochecker.Gofmt(log, repository)
+					if err != nil {
+						return fmt.Errorf("check the formatting: %w", err)
+					}
+
+					err = forEachArchitecture(log, "vet", "./...")
+					if err != nil {
 						return err
 					}
-					if err := forEachArchitecture(log, "vet", "./..."); err != nil {
-						return err
+
+					err = gochecker.OutsideImports(log, repository, nil, nil, "./...")
+					if err != nil {
+						return fmt.Errorf("check the imports: %w", err)
 					}
-					if err := gochecker.OutsideImports(log, repository, nil, nil, "./..."); err != nil {
-						return err
-					}
+
 					return gochecker.Run(log, repository, nil, "go", "run", "golang.org/x/vuln/cmd/govulncheck@latest", "./...")
 				}},
-				{Name: "go test ./...", Body: func(log io.Writer) error { return gochecker.Run(log, repository, nil, "go", "test", "./...") }},
+				{Name: "go test ./...", Body: func(log io.Writer) error {
+					err := gochecker.Run(log, repository, nil, "go", "test", "./...")
+					if err != nil {
+						return fmt.Errorf("run the tests: %w", err)
+					}
+
+					return nil
+				}},
 				{Name: "cross_builds", Body: func(log io.Writer) error { return forEachArchitecture(log, "build", "./...") }},
 			})
 		}
+
 		work, err := gochecker.WorkDirectory(map[string]string{repositoryName: "."})
 		if work != "" {
-			defer os.RemoveAll(work)
+			defer func() { _ = os.RemoveAll(work) }()
 		}
+
 		if err != nil {
-			return err
+			return fmt.Errorf("prepare the work directory: %w", err)
 		}
+
 		return gochecker.RunUnprivileged(work, unprivilegedFlag, work)
 	})
 }

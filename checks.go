@@ -21,7 +21,10 @@ import (
 var Architectures = []string{"arm64", "amd64"}
 
 // HomeName and TemporaryName are the directories of the work directory that serve as HOME and TMPDIR.
-const HomeName, TemporaryName = "home", "tmp"
+const (
+	HomeName      = "home"
+	TemporaryName = "tmp"
+)
 
 // nobody is the user and group ID of nobody on Fedora.
 const nobody = 65534
@@ -29,75 +32,106 @@ const nobody = 65534
 // moduleDirectory is the directory of this module, which the go.mod of a source names as ../GoChecker.
 const moduleDirectory = "GoChecker"
 
+// PreparedCommand returns the command with its directory set and with the environment added to the process's own.
 func PreparedCommand(directory string, env []string, name string, arguments ...string) *exec.Cmd {
 	prepared := exec.Command(name, arguments...)
+
 	prepared.Dir, prepared.Env = directory, append(os.Environ(), env...)
+
 	return prepared
 }
 
+// RunPrepared runs the command, and its failure names the command's arguments.
 func RunPrepared(command *exec.Cmd) error {
-	if err := command.Run(); err != nil {
+	err := command.Run()
+	if err != nil {
 		return fmt.Errorf("%s: %w", strings.Join(command.Args, " "), err)
 	}
+
 	return nil
 }
 
+// Run runs the command in the directory with its output in the log.
 func Run(log io.Writer, directory string, env []string, name string, arguments ...string) error {
 	command := PreparedCommand(directory, env, name, arguments...)
 	command.Stdout, command.Stderr = log, log
+
 	return RunPrepared(command)
 }
 
-// CapturedOutput returns what the command prints. Its callers compare and join its text, which therefore has its final newlines trimmed.
+// CapturedOutput returns what the command prints. Its callers compare and join its text, which therefore has its
+// final newlines trimmed.
 func CapturedOutput(log io.Writer, directory string, env []string, name string, arguments ...string) (string, error) {
 	command := PreparedCommand(directory, env, name, arguments...)
+
 	var text strings.Builder
+
 	command.Stdout, command.Stderr = &text, log
-	if err := RunPrepared(command); err != nil {
+
+	err := RunPrepared(command)
+	if err != nil {
 		return "", err
 	}
+
 	return strings.TrimRight(text.String(), "\n"), nil
 }
 
 // A Check is one check of a repository, which writes what it runs to the log.
 type Check struct {
-	Name string
 	Body func(log io.Writer) error
+	Name string
 }
 
+// InParallel runs every check at the same time. It then prints, in the list's order, each check's verdict and whole
+// log, and it fails when a check failed.
 func InParallel(checks []Check) error {
 	logs := make([]*os.File, len(checks))
 	results := make([]chan error, len(checks))
-	for i, current := range checks {
+
+	for index, current := range checks {
 		log, err := os.CreateTemp("", "log.")
 		if err != nil {
-			return err
+			return fmt.Errorf("make the log of the check %s: %w", current.Name, err)
 		}
-		defer log.Close()
-		logs[i], results[i] = log, make(chan error, 1)
+
+		defer func() { _ = log.Close() }()
+
+		logs[index], results[index] = log, make(chan error, 1)
+
 		go func() {
 			err := current.Body(log)
 			if err != nil {
-				fmt.Fprintln(log, err)
+				_, _ = fmt.Fprintln(log, err)
 			}
-			results[i] <- err
+
+			results[index] <- err
 		}()
 	}
+
 	var failed error
-	for i, current := range checks {
-		if <-results[i] == nil {
-			fmt.Printf("=== The check %s passed.\n", current.Name)
-		} else {
-			fmt.Printf("=== The check %s failed.\n", current.Name)
-			failed = errors.New("a check failed")
+
+	for index, current := range checks {
+		verdict := "passed"
+		if <-results[index] != nil {
+			verdict, failed = "failed", errors.New("a check failed")
 		}
-		if _, err := logs[i].Seek(0, io.SeekStart); err != nil {
-			return err
+
+		_, err := fmt.Fprintf(os.Stdout, "=== The check %s %s.\n", current.Name, verdict)
+		if err != nil {
+			return fmt.Errorf("print the verdict of the check %s: %w", current.Name, err)
 		}
-		if _, err := io.Copy(os.Stdout, logs[i]); err != nil {
-			return err
+
+		_, err = logs[index].Seek(0, io.SeekStart)
+		if err != nil {
+			return fmt.Errorf("rewind the log of the check %s: %w", current.Name, err)
+		}
+
+		_, err = io.Copy(os.Stdout, logs[index])
+		if err != nil {
+			return fmt.Errorf("print the log of the check %s: %w", current.Name, err)
 		}
 	}
+
 	return failed
 }
 
@@ -107,19 +141,23 @@ func InParallel(checks []Check) error {
 func WorkDirectory(sources map[string]string) (string, error) {
 	work, err := os.MkdirTemp("/var/tmp", "c.")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("make the work directory: %w", err)
 	}
+
 	copied := maps.Clone(sources)
 	copied[moduleDirectory] = "../" + moduleDirectory
+
 	for name, source := range copied {
 		source, err = filepath.EvalSymlinks(source)
 		if err == nil {
 			err = Run(os.Stdout, "", nil, "cp", "-a", source, filepath.Join(work, name))
 		}
+
 		if err != nil {
 			return work, err
 		}
 	}
+
 	for _, name := range []string{HomeName, TemporaryName} {
 		if err := os.Mkdir(filepath.Join(work, name), 0o755); err != nil {
 			return work, err
@@ -134,19 +172,24 @@ func WorkDirectory(sources map[string]string) (string, error) {
 func RunUnprivileged(work string, arguments ...string) error {
 	executable, err := os.Executable()
 	if err != nil {
-		return err
+		return fmt.Errorf("find the running program: %w", err)
 	}
+
 	program, err := os.ReadFile(executable)
 	if err != nil {
-		return err
+		return fmt.Errorf("read the running program: %w", err)
 	}
 	// go run leaves the executable in a directory that only the user who runs it can enter.
 	copied := filepath.Join(work, "check-program")
-	if err := os.WriteFile(copied, program, 0o755); err != nil {
-		return err
+
+	err = os.WriteFile(copied, program, 0o755)
+	if err != nil {
+		return fmt.Errorf("copy the running program: %w", err)
 	}
-	if err := os.Chmod(copied, 0o755); err != nil {
-		return err
+
+	err = os.Chmod(copied, 0o755)
+	if err != nil {
+		return fmt.Errorf("set the mode of the copied program: %w", err)
 	}
 	command := exec.Command(copied, arguments...)
 	command.Stdout, command.Stderr = os.Stdout, os.Stderr
@@ -169,40 +212,52 @@ func RunUnprivileged(work string, arguments ...string) error {
 	return <-finished
 }
 
+// Gofmt fails when the gofmt of the Go release on PATH would change a file of the directory.
 func Gofmt(log io.Writer, directory string) error {
 	goroot, err := CapturedOutput(log, directory, nil, "go", "env", "GOROOT")
 	if err != nil {
 		return err
 	}
+
 	unformatted, err := CapturedOutput(log, directory, nil, goroot+"/bin/gofmt", "-l", ".")
 	if err == nil && unformatted != "" {
 		err = errors.New("gofmt would change these files: " + unformatted)
 	}
+
 	return err
 }
 
 // OutsideImports fails unless the packages that the named packages of the directory compile in, from outside the
 // standard library and the directory's module, are exactly the admitted ones.
 func OutsideImports(log io.Writer, directory string, env, admitted []string, packages ...string) error {
-	listed, err := CapturedOutput(log, directory, env, "go", append([]string{"list", "-deps", "-f", "{{with .Module}}{{if not .Main}}{{$.ImportPath}}{{end}}{{end}}"}, packages...)...)
+	listed, err := CapturedOutput(log, directory, env, "go", append([]string{
+		"list", "-deps", "-f", "{{with .Module}}{{if not .Main}}{{$.ImportPath}}{{end}}{{end}}",
+	}, packages...)...)
 	if err != nil {
 		return err
 	}
+
 	outside := strings.Fields(listed)
 	slices.Sort(outside)
+
 	if !slices.Equal(outside, slices.Sorted(slices.Values(admitted))) {
-		return fmt.Errorf("The packages from outside the standard library are %q, and the check admits %q.", outside, admitted)
+		return fmt.Errorf("the packages from outside the standard library are %q, and the check admits %q", outside, admitted)
 	}
+
 	return nil
 }
 
+// ExitOnFailure runs the body. It exits with status 1 when the body fails, or when SIGINT, SIGTERM, or SIGHUP arrived
+// during it.
 func ExitOnFailure(body func() error) {
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+
 	err := body()
 	if err == nil && len(signals) > 0 {
 		err = fmt.Errorf("the check received %s and stopped", <-signals)
 	}
+
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "check:", err)
 		os.Exit(1)
