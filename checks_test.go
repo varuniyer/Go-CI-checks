@@ -1,4 +1,4 @@
-package gocichecks
+package gochecker
 
 import (
 	"errors"

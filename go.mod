@@ -1,3 +1,3 @@
-module github.com/varuniyer/Go-CI-checks
+module varuniyer.net/GoChecker
 
 go 1.27

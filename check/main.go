@@ -6,48 +6,48 @@ import (
 	"os"
 	"path/filepath"
 
-	gocichecks "github.com/varuniyer/Go-CI-checks"
+	gochecker "varuniyer.net/GoChecker"
 )
 
 // unprivilegedFlag selects the run as nobody, and repositoryName names the repository's copy in the work directory.
 const unprivilegedFlag, repositoryName = "-unprivileged", "repository"
 
 func main() {
-	gocichecks.ExitOnFailure(func() error {
+	gochecker.ExitOnFailure(func() error {
 		if len(os.Args) == 3 && os.Args[1] == unprivilegedFlag {
 			repository := filepath.Join(os.Args[2], repositoryName)
 			forEachArchitecture := func(log io.Writer, arguments ...string) error {
-				for _, architecture := range gocichecks.Architectures {
-					if err := gocichecks.Run(log, repository, []string{"GOARCH=" + architecture}, "go", arguments...); err != nil {
+				for _, architecture := range gochecker.Architectures {
+					if err := gochecker.Run(log, repository, []string{"GOARCH=" + architecture}, "go", arguments...); err != nil {
 						return err
 					}
 				}
 				return nil
 			}
-			return gocichecks.InParallel([]gocichecks.Check{
+			return gochecker.InParallel([]gochecker.Check{
 				{Name: "static_checks", Body: func(log io.Writer) error {
-					if err := gocichecks.Gofmt(log, repository); err != nil {
+					if err := gochecker.Gofmt(log, repository); err != nil {
 						return err
 					}
 					if err := forEachArchitecture(log, "vet", "./..."); err != nil {
 						return err
 					}
-					if err := gocichecks.OutsideImports(log, repository, nil, nil, "./..."); err != nil {
+					if err := gochecker.OutsideImports(log, repository, nil, nil, "./..."); err != nil {
 						return err
 					}
-					return gocichecks.Run(log, repository, nil, "go", "run", "golang.org/x/vuln/cmd/govulncheck@latest", "./...")
+					return gochecker.Run(log, repository, nil, "go", "run", "golang.org/x/vuln/cmd/govulncheck@latest", "./...")
 				}},
-				{Name: "go test ./...", Body: func(log io.Writer) error { return gocichecks.Run(log, repository, nil, "go", "test", "./...") }},
+				{Name: "go test ./...", Body: func(log io.Writer) error { return gochecker.Run(log, repository, nil, "go", "test", "./...") }},
 				{Name: "cross_builds", Body: func(log io.Writer) error { return forEachArchitecture(log, "build", "./...") }},
 			})
 		}
-		work, err := gocichecks.WorkDirectory(map[string]string{repositoryName: "."})
+		work, err := gochecker.WorkDirectory(map[string]string{repositoryName: "."})
 		if work != "" {
 			defer os.RemoveAll(work)
 		}
 		if err != nil {
 			return err
 		}
-		return gocichecks.RunUnprivileged(work, unprivilegedFlag, work)
+		return gochecker.RunUnprivileged(work, unprivilegedFlag, work)
 	})
 }

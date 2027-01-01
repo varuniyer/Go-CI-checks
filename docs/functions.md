@@ -4,7 +4,7 @@
 
 `InParallel` runs every `Check` at the same time, each with a log file of its own. It then prints, in the order of the list, a line that says whether the check passed, and the check's whole log. It fails when a check failed.
 
-`WorkDirectory` makes a directory in `/var/tmp`. It copies each named source into it, and it copies `../Go-CI-checks` beside them, where the copy of a repository whose go.mod replaces the module with `../Go-CI-checks` finds it. It makes the directories `home` and `tmp`, gives the whole directory to user nobody, and sets `CGO_ENABLED=0` and `GOFLAGS=-trimpath -buildvcs=false` for the process.
+`WorkDirectory` makes a directory in `/var/tmp`. It copies each named source into it, and it copies `../GoChecker` beside them, where the copy of a repository whose go.mod replaces the module with `../GoChecker` finds it. It makes the directories `home` and `tmp`, gives the whole directory to user nobody, and sets `CGO_ENABLED=0` and `GOFLAGS=-trimpath -buildvcs=false` for the process.
 
 `RunUnprivileged` copies the running program into the work directory and runs the copy with the given arguments as user nobody. The copy has nobody's primary group alone and `no_new_privs` set. Its `HOME` and `TMPDIR` are inside the work directory. It runs with `GOPATH`, `GOCACHE`, `GOMODCACHE`, and `XDG_CACHE_HOME` unset. A check command therefore runs itself again with an argument that selects the unprivileged checks.
 

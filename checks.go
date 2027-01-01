@@ -1,6 +1,6 @@
-// Package gocichecks holds what the check commands of Go repositories share: commands that log, checks that run at the
+// Package gochecker holds what the check commands of Go repositories share: commands that log, checks that run at the
 // same time, a work directory with a copy of each source, and a run of the check as nobody.
-package gocichecks
+package gochecker
 
 import (
 	"errors"
@@ -26,8 +26,8 @@ const HomeName, TemporaryName = "home", "tmp"
 // nobody is the user and group ID of nobody on Fedora.
 const nobody = 65534
 
-// moduleDirectory is the directory of this module, which the go.mod of a source names as ../Go-CI-checks.
-const moduleDirectory = "Go-CI-checks"
+// moduleDirectory is the directory of this module, which the go.mod of a source names as ../GoChecker.
+const moduleDirectory = "GoChecker"
 
 func PreparedCommand(directory string, env []string, name string, arguments ...string) *exec.Cmd {
 	prepared := exec.Command(name, arguments...)
