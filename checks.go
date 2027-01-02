@@ -3,6 +3,7 @@
 package gochecker
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,7 +36,7 @@ const moduleDirectory = "GoChecker"
 
 // PreparedCommand returns the command with its directory set and with the environment added to the process's own.
 func PreparedCommand(directory string, env []string, name string, arguments ...string) *exec.Cmd {
-	prepared := exec.Command(name, arguments...)
+	prepared := exec.CommandContext(context.Background(), name, arguments...)
 
 	prepared.Dir, prepared.Env = directory, append(os.Environ(), env...)
 
