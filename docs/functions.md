@@ -4,9 +4,9 @@
 
 `InParallel` runs every `Check` at the same time, each with a log file of its own. It then prints, in the order of the list, a line that says whether the check passed, and the check's whole log. It fails when a check failed.
 
-`WorkDirectory` makes a directory in `/var/tmp`. It copies each named source into it, and it copies `../GoChecker` beside them, where the copy of a repository whose go.mod replaces the module with `../GoChecker` finds it. It makes the directories `home` and `tmp`, gives the whole directory to user nobody, and sets `CGO_ENABLED=0` and `GOFLAGS=-trimpath -buildvcs=false` for the process.
+`WorkDirectory` makes a directory in `/var/tmp`. It copies each named source into it, and it copies `../GoChecker` beside them, where the copy of a repository whose go.mod replaces the module with `../GoChecker` finds it. It makes the directories `home` and `tmp`, and sets `CGO_ENABLED=0` and `GOFLAGS=-trimpath -buildvcs=false` for the process. When root runs it, it gives the whole directory to user nobody, and the directory of another user stays that user's.
 
-`RunUnprivileged` copies the running program into the work directory and runs the copy with the given arguments as user nobody. The copy has nobody's primary group alone and `no_new_privs` set. Its `HOME` and `TMPDIR` are inside the work directory. It runs with `GOPATH`, `GOCACHE`, `GOMODCACHE`, and `XDG_CACHE_HOME` unset. A check command therefore runs itself again with an argument that selects the unprivileged checks.
+`RunUnprivileged` copies the running program, which `os.Executable` names, into the work directory and runs the copy with the given arguments. Its `HOME` and `TMPDIR` are inside the work directory. It runs with `GOPATH`, `GOCACHE`, `GOMODCACHE`, and `XDG_CACHE_HOME` unset. When root runs it, the copy starts through util-linux's `setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs`, so it runs as user nobody with nobody's primary group alone and `no_new_privs` set. Another user's copy runs directly, as that user. A check command therefore runs itself again with an argument that selects the checks of the copy.
 
 `Gofmt` fails when the gofmt of the Go release on `PATH` would change a file of a directory. `Architectures` holds `arm64` and `amd64`.
 

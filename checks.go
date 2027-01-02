@@ -1,5 +1,5 @@
 // Package gochecker holds what the check commands of Go repositories share: commands that log, checks that run at the
-// same time, a work directory with a copy of each source, and a run of the check as nobody.
+// same time, a work directory with a copy of each source, and a run of the check there without root's privileges.
 package gochecker
 
 import (
@@ -11,8 +11,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -135,9 +135,13 @@ func InParallel(checks []Check) error {
 	return failed
 }
 
-// WorkDirectory returns a directory that user nobody owns, outside /tmp, which is memory on Fedora. It holds a copy of each
-// source under its name and a copy of this module beside them. The builds and tests of this process and its children
-// write there.
+// runByRoot reports whether root runs this process. WorkDirectory and RunUnprivileged both ask it, so the owner of
+// the work directory and the user of the copy agree.
+func runByRoot() bool { return os.Geteuid() == 0 }
+
+// WorkDirectory returns a directory outside /tmp, which is memory on Fedora. It holds a copy of each source under its
+// name and a copy of this module beside them, and user nobody owns it when root makes it. The builds and tests of
+// this process and its children write there.
 func WorkDirectory(sources map[string]string) (string, error) {
 	work, err := os.MkdirTemp("/var/tmp", "c.")
 	if err != nil {
@@ -159,16 +163,45 @@ func WorkDirectory(sources map[string]string) (string, error) {
 	}
 
 	for _, name := range []string{HomeName, TemporaryName} {
-		if err := os.Mkdir(filepath.Join(work, name), 0o755); err != nil {
+		err = os.Mkdir(filepath.Join(work, name), 0o755)
+		if err != nil {
+			return work, fmt.Errorf("make the directory %s of the work directory: %w", name, err)
+		}
+	}
+
+	if runByRoot() {
+		err = Run(os.Stdout, "", nil, "chown", "-R", fmt.Sprintf("%d:%d", nobody, nobody), work)
+		if err != nil {
 			return work, err
 		}
 	}
-	return work, errors.Join(Run(os.Stdout, "", nil, "chown", "-R", fmt.Sprintf("%d:%d", nobody, nobody), work), os.Chmod(work, 0o755),
-		os.Setenv("CGO_ENABLED", "0"), os.Setenv("GOFLAGS", "-trimpath -buildvcs=false"))
+
+	err = errors.Join(os.Chmod(work, 0o755), os.Setenv("CGO_ENABLED", "0"),
+		os.Setenv("GOFLAGS", "-trimpath -buildvcs=false"))
+	if err != nil {
+		return work, fmt.Errorf("set the mode of the work directory and Go's environment: %w", err)
+	}
+
+	return work, nil
 }
 
-// RunUnprivileged runs a copy of this program with the arguments as nobody, with the primary group alone and with
-// no_new_privs set.
+// unprivilegedCommandLine returns the command that runs the copied program with the arguments. Root runs it through
+// util-linux's setpriv as nobody, with the primary group alone and with no_new_privs set, and another user runs it
+// directly.
+func unprivilegedCommandLine(isRunByRoot bool, copied string, arguments []string) []string {
+	commandLine := append([]string{copied}, arguments...)
+	if isRunByRoot {
+		return append([]string{
+			"setpriv", "--reuid=" + strconv.Itoa(nobody), "--regid=" + strconv.Itoa(nobody), "--clear-groups",
+			"--no-new-privs",
+		}, commandLine...)
+	}
+
+	return commandLine
+}
+
+// RunUnprivileged runs a copy of this program with the arguments, with HOME and TMPDIR in the work directory and
+// without Go's paths and caches of the user who started it. A copy that root starts runs as nobody.
 func RunUnprivileged(work string, arguments ...string) error {
 	executable, err := os.Executable()
 	if err != nil {
@@ -191,25 +224,21 @@ func RunUnprivileged(work string, arguments ...string) error {
 	if err != nil {
 		return fmt.Errorf("set the mode of the copied program: %w", err)
 	}
-	command := exec.Command(copied, arguments...)
-	command.Stdout, command.Stderr = os.Stdout, os.Stderr
-	command.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: nobody, Gid: nobody}}
+
 	for _, name := range []string{"GOPATH", "GOCACHE", "GOMODCACHE", "XDG_CACHE_HOME"} {
-		os.Unsetenv(name)
-	}
-	command.Env = append(os.Environ(), "HOME="+filepath.Join(work, HomeName), "TMPDIR="+filepath.Join(work, TemporaryName))
-	finished := make(chan error)
-	go func() {
-		// no_new_privs belongs to a thread and passes to the processes that the thread starts. The thread ends with
-		// this goroutine, which keeps it locked.
-		runtime.LockOSThread()
-		if _, _, errno := syscall.Syscall(syscall.SYS_PRCTL, 38 /* PR_SET_NO_NEW_PRIVS */, 1, 0); errno != 0 {
-			finished <- errno
-			return
+		err = os.Unsetenv(name)
+		if err != nil {
+			return fmt.Errorf("unset %s: %w", name, err)
 		}
-		finished <- command.Run()
-	}()
-	return <-finished
+	}
+
+	commandLine := unprivilegedCommandLine(runByRoot(), copied, arguments)
+	command := PreparedCommand("", []string{
+		"HOME=" + filepath.Join(work, HomeName), "TMPDIR=" + filepath.Join(work, TemporaryName),
+	}, commandLine[0], commandLine[1:]...)
+	command.Stdout, command.Stderr = os.Stdout, os.Stderr
+
+	return RunPrepared(command)
 }
 
 // Gofmt fails when the gofmt of the Go release on PATH would change a file of the directory.

@@ -1,11 +1,14 @@
 package gochecker_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -135,6 +138,135 @@ func TestOutsideImportsAdmitsExactlyTheNamedPackages(t *testing.T) {
 
 		if test.module == importer && err != nil && !strings.Contains(err.Error(), "example.org/library") {
 			t.Errorf("The failure %q leaves out the package.", err)
+		}
+	}
+}
+
+// TestTheCopyRunsInTheWorkDirectoryWithItsEnvironment runs twice. The test's run makes a work directory and runs a
+// copy of the test program, and the copy's run, which copyVariable selects, prints what it runs with.
+func TestTheCopyRunsInTheWorkDirectoryWithItsEnvironment(t *testing.T) {
+	const copyVariable, sourceName = "GOCHECKER_TEST_COPY", "source"
+
+	variables := []string{"HOME", "TMPDIR", "CGO_ENABLED", "GOFLAGS", "GOPATH", "GOCACHE", "GOMODCACHE", "XDG_CACHE_HOME"}
+
+	if os.Getenv(copyVariable) != "" {
+		running, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		observed := map[string]string{
+			"program": running, "arguments": strings.Join(os.Args[1:], " "), "user": strconv.Itoa(os.Geteuid()),
+		}
+
+		for _, name := range variables {
+			value, isSet := os.LookupEnv(name)
+			if isSet {
+				observed[name] = value
+			}
+		}
+
+		encoded, err := json.Marshal(observed)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_, _ = fmt.Fprintln(os.Stdout, string(encoded))
+
+		return
+	}
+
+	source := t.TempDir()
+
+	err := os.WriteFile(filepath.Join(source, "file"), []byte("a source's file"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv(copyVariable, "selected")
+	// WorkDirectory and RunUnprivileged change the process's environment, and t.Setenv restores these variables when the
+	// test ends.
+	for _, name := range variables {
+		t.Setenv(name, "the test's "+name)
+	}
+
+	work, err := gochecker.WorkDirectory(map[string]string{sourceName: source})
+	if work != "" {
+		t.Cleanup(func() { _ = os.RemoveAll(work) })
+	}
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The test runs in this module's directory, which the work directory holds as a copy beside the source's.
+	for original, copied := range map[string]string{source: sourceName, ".": "GoChecker"} {
+		var differences strings.Builder
+
+		err = gochecker.Run(&differences, "", nil, "diff", "-r", original, filepath.Join(work, copied))
+		if err != nil {
+			t.Errorf("The copy %s differs from %s with the error %v: %s", copied, original, err, differences.String())
+		}
+	}
+
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	saved := os.Stdout
+	os.Stdout = write
+	testFilter := "-test.run=^" + t.Name() + "$"
+	err = gochecker.RunUnprivileged(work, testFilter, "-test.count=1")
+	os.Stdout = saved
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = write.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	printed, err := io.ReadAll(read)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The copy's first line is its own, and the test program's verdict follows it.
+	encoded, _, _ := strings.Cut(string(printed), "\n")
+
+	var observed map[string]string
+
+	err = json.Unmarshal([]byte(encoded), &observed)
+	if err != nil {
+		t.Fatalf("The copy printed %q: %v", printed, err)
+	}
+
+	// Root's copy runs as nobody, whose ID on Fedora is 65534, in a directory that nobody owns. Another user's copy
+	// runs as that user in a directory of that user's.
+	user := os.Geteuid()
+	if user == 0 {
+		user = 65534
+	}
+
+	expected := map[string]string{
+		"program": filepath.Join(work, "check-program"), "arguments": testFilter + " -test.count=1",
+		"user": strconv.Itoa(user), "HOME": filepath.Join(work, gochecker.HomeName),
+		"TMPDIR": filepath.Join(work, gochecker.TemporaryName), "CGO_ENABLED": "0",
+		"GOFLAGS": "-trimpath -buildvcs=false",
+	}
+	if !maps.Equal(observed, expected) {
+		t.Errorf("The copy ran with %q, and the test expects %q.", observed, expected)
+	}
+
+	// ls -n prints a file's numeric owner as its third field.
+	for _, name := range []string{"", gochecker.HomeName, gochecker.TemporaryName, sourceName + "/file", "GoChecker"} {
+		listed, err := gochecker.CapturedOutput(io.Discard, work, nil, "ls", "-dn", filepath.Join(work, name))
+		if fields := strings.Fields(listed); err != nil || len(fields) < 3 || fields[2] != strconv.Itoa(user) {
+			t.Errorf("ls printed %q for %q of the work directory with the error %v, "+
+				"and the test expects user %d to own it.", listed, name, err, user)
 		}
 	}
 }

@@ -10,7 +10,8 @@ import (
 	gochecker "varuniyer.net/GoChecker"
 )
 
-// unprivilegedFlag selects the run as nobody, and repositoryName names the repository's copy in the work directory.
+// unprivilegedFlag selects the run of the copied program, and repositoryName names the repository's copy in the work
+// directory.
 const unprivilegedFlag, repositoryName = "-unprivileged", "repository"
 
 func main() {
