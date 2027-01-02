@@ -1,15 +1,20 @@
 package gochecker_test
 
 import (
+	"archive/zip"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	gochecker "varuniyer.net/GoChecker"
@@ -87,23 +92,12 @@ func TestCommandsRunInTheirDirectoryWithTheirEnvironment(t *testing.T) {
 	}
 }
 
-func TestOutsideImportsAdmitsExactlyTheNamedPackages(t *testing.T) {
-	t.Parallel()
+// writeFiles writes each file under the directory, inside the directories that the file's name holds.
+func writeFiles(t *testing.T, directory string, files map[string]string) {
+	t.Helper()
 
-	const standard, importer = "standard", "importer"
-
-	work := t.TempDir()
-	for name, content := range map[string]string{
-		"library/go.mod":     "module example.org/library\n\ngo 1.27\n",
-		"library/library.go": "package library\n\nconst Value = 7\n",
-		standard + "/go.mod": "module example.org/standard\n\ngo 1.27\n",
-		standard + "/main.go": "package main\n\nimport \"strings\"\n\n" +
-			"func main() { println(strings.ToUpper(\"a\")) }\n",
-		importer + "/go.mod": "module example.org/importer\n\ngo 1.27\n\n" +
-			"require example.org/library v0.0.0\n\nreplace example.org/library => ../library\n",
-		importer + "/main.go": "package main\n\nimport \"example.org/library\"\n\nfunc main() { println(library.Value) }\n",
-	} {
-		file := filepath.Join(work, name)
+	for name, content := range files {
+		file := filepath.Join(directory, name)
 
 		err := os.MkdirAll(filepath.Dir(file), 0o750)
 		if err != nil {
@@ -115,6 +109,24 @@ func TestOutsideImportsAdmitsExactlyTheNamedPackages(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestOutsideImportsAdmitsExactlyTheNamedPackages(t *testing.T) {
+	t.Parallel()
+
+	const standard, importer = "standard", "importer"
+
+	work := t.TempDir()
+	writeFiles(t, work, map[string]string{
+		"library/go.mod":     "module example.org/library\n\ngo 1.27\n",
+		"library/library.go": "package library\n\nconst Value = 7\n",
+		standard + "/go.mod": "module example.org/standard\n\ngo 1.27\n",
+		standard + "/main.go": "package main\n\nimport \"strings\"\n\n" +
+			"func main() { println(strings.ToUpper(\"a\")) }\n",
+		importer + "/go.mod": "module example.org/importer\n\ngo 1.27\n\n" +
+			"require example.org/library v0.0.0\n\nreplace example.org/library => ../library\n",
+		importer + "/main.go": "package main\n\nimport \"example.org/library\"\n\nfunc main() { println(library.Value) }\n",
+	})
 
 	for _, test := range []struct {
 		module   string
@@ -139,6 +151,137 @@ func TestOutsideImportsAdmitsExactlyTheNamedPackages(t *testing.T) {
 		if test.module == importer && err != nil && !strings.Contains(err.Error(), "example.org/library") {
 			t.Errorf("The failure %q leaves out the package.", err)
 		}
+	}
+}
+
+// TestUpdateModulesNamesTheUnreplacedModulesAlone serves a module proxy that holds a newer version of every module,
+// the replaced one included, and requires each request of the go command to name another module than the replaced one.
+func TestUpdateModulesNamesTheUnreplacedModulesAlone(t *testing.T) {
+	t.Parallel()
+
+	const importer, stopped, goLine, oldest = "importer", "stopped", "\n\ngo 1.27\n", "v1.0.0"
+
+	work := t.TempDir()
+	files := map[string]string{
+		"replaced/go.mod":      "module example.org/replaced" + goLine,
+		"replaced/replaced.go": "package replaced\n\nconst Value = 7\n",
+		importer + "/go.mod": "module example.org/importer" + goLine + "\nrequire (\n" +
+			"\texample.org/published " + oldest + "\n\texample.org/replaced v0.0.0\n)\n\n" +
+			"replace example.org/replaced => ../replaced\n",
+		importer + "/main.go": "package main\n\nimport (\n\t\"example.org/published\"\n\t\"example.org/replaced\"\n)\n\n" +
+			"func main() { println(published.Value, replaced.Value) }\n",
+		stopped + "/go.mod": "module example.org/stopped" + goLine + "\nrequire example.org/incomplete " + oldest + "\n",
+		stopped + "/main.go": "package main\n\nimport \"example.org/incomplete\"\n\n" +
+			"func main() { println(incomplete.Value) }\n",
+	}
+
+	// The proxy holds the four files of the GOPROXY protocol for each version, apart from the last version's archive.
+	// The newer version of the published module imports a module that the importer's go.mod leaves out.
+	for _, version := range []struct {
+		module, version, requirement, source string
+		hasArchive                           bool
+	}{
+		{"example.org/published", oldest, "", "package published\n\nconst Value = 1\n", true},
+		{
+			"example.org/published", "v1.1.0", "\nrequire example.org/brought " + oldest + "\n",
+			"package published\n\nimport \"example.org/brought\"\n\nconst Value = brought.Value\n", true,
+		},
+		{"example.org/brought", oldest, "", "package brought\n\nconst Value = 2\n", true},
+		{"example.org/brought", "v1.2.0", "", "package brought\n\nconst Value = 3\n", true},
+		{"example.org/replaced", "v1.5.0", "", "package replaced\n\nconst Value = 8\n", true},
+		{"example.org/incomplete", oldest, "", "package incomplete\n\nconst Value = 4\n", true},
+		{"example.org/incomplete", "v1.1.0", "", "package incomplete\n\nconst Value = 5\n", false},
+	} {
+		goMod := "module " + version.module + goLine + version.requirement
+		served := "proxy/" + version.module + "/@v/"
+		files[served+"list"] += version.version + "\n"
+		files[served+version.version+".info"] = `{"Version":"` + version.version + `","Time":"2027-01-01T00:00:00Z"}`
+		files[served+version.version+".mod"] = goMod
+
+		if !version.hasArchive {
+			continue
+		}
+
+		var archive strings.Builder
+
+		writer := zip.NewWriter(&archive)
+		for name, content := range map[string]string{"go.mod": goMod, path.Base(version.module) + ".go": version.source} {
+			file, err := writer.Create(version.module + "@" + version.version + "/" + name)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_, err = io.WriteString(file, content)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		err := writer.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		files[served+version.version+".zip"] = archive.String()
+	}
+
+	writeFiles(t, work, files)
+
+	var (
+		requestsLock sync.Mutex
+		requests     []string
+	)
+
+	proxy := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		requestsLock.Lock()
+
+		requests = append(requests, request.URL.Path)
+
+		requestsLock.Unlock()
+
+		http.FileServer(http.Dir(filepath.Join(work, "proxy"))).ServeHTTP(response, request)
+	}))
+	t.Cleanup(proxy.Close)
+
+	// The module cache is the test's own, and its files stay writable for the removal of the test's directory.
+	env := []string{
+		"GOPROXY=" + proxy.URL, "GOSUMDB=off", "GOFLAGS=-modcacherw", "GOMODCACHE=" + filepath.Join(work, "modcache"),
+	}
+
+	var log strings.Builder
+
+	err := gochecker.UpdateModules(&log, filepath.Join(work, importer), env)
+	if err != nil {
+		t.Fatalf("UpdateModules gave the error %v and the log %q.", err, log.String())
+	}
+
+	updated, err := gochecker.CapturedOutput(&log, filepath.Join(work, importer), env, "go", "mod", "edit", "-print")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The second line shows a second pass, which raises the module that the first pass brought in at v1.0.0.
+	for _, line := range []string{
+		"\texample.org/published v1.1.0", "require example.org/brought v1.2.0 // indirect",
+		"\texample.org/replaced v0.0.0", "replace example.org/replaced => ../replaced",
+	} {
+		if !strings.Contains(updated, line) {
+			t.Errorf("The updated go.mod %q lacks the line %q.", updated, line)
+		}
+	}
+
+	requestsLock.Lock()
+	asked := strings.Join(requests, "\n")
+	requestsLock.Unlock()
+
+	if !strings.Contains(asked, "/example.org/published/") || strings.Contains(asked, "/example.org/replaced/") {
+		t.Errorf("The go command sent the requests %q.", asked)
+	}
+
+	// A newest release whose archive the proxy lacks stops the update, where go get -u would keep the older version.
+	err = gochecker.UpdateModules(&log, filepath.Join(work, stopped), env)
+	if err == nil {
+		t.Errorf("UpdateModules passed over a version without its archive, with the log %q.", log.String())
 	}
 }
 

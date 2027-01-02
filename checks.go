@@ -3,6 +3,7 @@
 package gochecker
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -254,6 +255,67 @@ func Gofmt(log io.Writer, directory string) error {
 	}
 
 	return err
+}
+
+// UpdateModules brings each module that the directory's go.mod requires and leaves unreplaced to its newest release,
+// with each module that such a release brings in, and tidies go.mod. It names those modules to go get, because
+// go get -u asks the module proxy about a replaced module too and raises its version.
+func UpdateModules(log io.Writer, directory string, env []string) error {
+	named, isTidy := map[string]bool{}, false
+
+	for {
+		printed, err := CapturedOutput(log, directory, env, "go", "mod", "edit", "-json")
+		if err != nil {
+			return err
+		}
+
+		// go mod edit capitalizes each key, and encoding/json matches a key whatever its case.
+		var goMod struct {
+			Require []struct {
+				Path string `json:"path"`
+			} `json:"require"`
+			Replace []struct {
+				Old struct {
+					Path string `json:"path"`
+				} `json:"old"`
+			} `json:"replace"`
+		}
+
+		err = json.Unmarshal([]byte(printed), &goMod)
+		if err != nil {
+			return fmt.Errorf("read the go.mod that go mod edit printed: %w", err)
+		}
+
+		replaced := map[string]bool{}
+		for _, replacement := range goMod.Replace {
+			replaced[replacement.Old.Path] = true
+		}
+
+		arguments := []string{"get"}
+
+		for _, required := range goMod.Require {
+			if !replaced[required.Path] && !named[required.Path] {
+				arguments, named[required.Path] = append(arguments, required.Path+"@upgrade"), true
+			}
+		}
+
+		// A later pass that names no module ends the loop, and the first pass tidies go.mod even when it names none.
+		if len(arguments) > 1 {
+			err = Run(log, directory, env, "go", arguments...)
+		} else if isTidy {
+			return nil
+		}
+
+		if err == nil {
+			err = Run(log, directory, env, "go", "mod", "tidy")
+		}
+
+		if err != nil {
+			return err
+		}
+
+		isTidy = true
+	}
 }
 
 // OutsideImports fails unless the packages that the named packages of the directory compile in, from outside the

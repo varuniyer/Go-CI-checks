@@ -1,6 +1,6 @@
 # GoChecker
 
-GoChecker is a Go package for the check command of a Go repository, the program that `go run ./check` starts. It runs commands with their output in a log. It runs the checks at the same time and prints each log whole. It copies the checkout to a work directory and runs the check there, as user nobody when root starts it. The check commands of my repositories import it, so the code that they share stands in one place. The package holds Go's standard library alone.
+GoChecker is a Go package for the check command of a Go repository, the program that `go run ./check` starts. It runs commands with their output in a log. It runs the checks at the same time and prints each log whole. It copies the checkout to a work directory and runs the check there, as user nobody when root starts it. It brings a repository's modules to their newest releases, apart from each module that go.mod replaces. The check commands of my repositories import it, so the code that they share stands in one place. The package holds Go's standard library alone.
 
 ## Quickstart
 

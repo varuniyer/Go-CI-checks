@@ -10,6 +10,8 @@
 
 `Gofmt` fails when the gofmt of the Go release on `PATH` would change a file of a directory. `Architectures` holds `arm64` and `amd64`.
 
+`UpdateModules` brings the modules of a directory's go.mod to their newest releases, for a check that tests with them. It reads go.mod with `go mod edit -json`, names each required module that go.mod leaves unreplaced to `go get` with `@upgrade`, and then runs `go mod tidy`. A newer release can bring a module into go.mod that no earlier pass named, and the function repeats the three commands until a pass finds no such module. A replaced module keeps its version, and the go command sends no request about it. The function names the modules because `go get -u` asks the module proxy about a replaced module too and raises its version once the proxy holds a newer one. A newest release that the go command cannot fetch fails the update, where `go get -u` keeps the older version, so a check that passes has tested the newest release of each module that the function named. The function takes an environment as `Run` does.
+
 `OutsideImports` lists, with `go list -deps`, the packages that the named packages of a directory compile in from outside the standard library and the directory's own module. It fails unless they are exactly the packages that the check admits, so a check that admits a package also states that its program imports it. Its failure names both lists. It takes an environment as `Run` does, so a check can list the packages of one architecture with `GOARCH`.
 
 `ExitOnFailure` runs the check's body and exits with status 1 when the body fails, or when SIGINT, SIGTERM, or SIGHUP arrived during it.
