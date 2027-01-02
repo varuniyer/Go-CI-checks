@@ -1,4 +1,4 @@
-package gochecker
+package checkrunner
 
 import (
 	"slices"

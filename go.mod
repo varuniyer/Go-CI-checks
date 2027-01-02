@@ -1,3 +1,3 @@
-module varuniyer.net/GoChecker
+module varuniyer.net/CheckRunner
 
 go 1.27

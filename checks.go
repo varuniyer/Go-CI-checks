@@ -1,6 +1,6 @@
-// Package gochecker holds what the check commands of Go repositories share: commands that log, checks that run at the
+// Package checkrunner holds what the check commands of Go repositories share: commands that log, checks that run at the
 // same time, a work directory with a copy of each source, and a run of the check there without root's privileges.
-package gochecker
+package checkrunner
 
 import (
 	"context"
@@ -19,8 +19,8 @@ import (
 	"syscall"
 )
 
-// Architectures names the architectures that a check vets and builds for.
-var Architectures = []string{"arm64", "amd64"}
+// Architectures returns the architectures that a check vets and builds for.
+func Architectures() []string { return []string{"arm64", "amd64"} }
 
 // HomeName and TemporaryName are the directories of the work directory that serve as HOME and TMPDIR.
 const (
@@ -31,8 +31,8 @@ const (
 // nobody is the user and group ID of nobody on Fedora.
 const nobody = 65534
 
-// moduleDirectory is the directory of this module, which the go.mod of a source names as ../GoChecker.
-const moduleDirectory = "GoChecker"
+// moduleDirectory is the directory of this module, which the go.mod of a source names as ../CheckRunner.
+const moduleDirectory = "CheckRunner"
 
 // PreparedCommand returns the command with its directory set and with the environment added to the process's own.
 func PreparedCommand(directory string, env []string, name string, arguments ...string) *exec.Cmd {

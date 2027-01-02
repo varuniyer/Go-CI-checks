@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"slices"
 
-	gochecker "varuniyer.net/GoChecker"
+	checkrunner "varuniyer.net/CheckRunner"
 )
 
 // unprivilegedFlag selects the run of the copied program, and repositoryName names the repository's copy in the work
@@ -17,12 +17,12 @@ import (
 const unprivilegedFlag, repositoryName = "-unprivileged", "repository"
 
 func main() {
-	gochecker.ExitOnFailure(func() error {
+	checkrunner.ExitOnFailure(func() error {
 		if len(os.Args) == 3 && os.Args[1] == unprivilegedFlag {
 			repository := filepath.Join(os.Args[2], repositoryName)
 			forEachArchitecture := func(log io.Writer, architectures []string, arguments ...string) error {
 				for _, architecture := range architectures {
-					err := gochecker.Run(log, repository, []string{"GOARCH=" + architecture}, "go", arguments...)
+					err := checkrunner.Run(log, repository, []string{"GOARCH=" + architecture}, "go", arguments...)
 					if err != nil {
 						return fmt.Errorf("for %s: %w", architecture, err)
 					}
@@ -31,24 +31,24 @@ func main() {
 				return nil
 			}
 
-			return gochecker.InParallel([]gochecker.Check{
+			return checkrunner.InParallel([]checkrunner.Check{
 				{Name: "static_checks", Body: func(log io.Writer) error {
 					// StaticChecker vets the code for runtime.GOARCH.
-					err := forEachArchitecture(log, slices.DeleteFunc(slices.Clone(gochecker.Architectures),
+					err := forEachArchitecture(log, slices.DeleteFunc(checkrunner.Architectures(),
 						func(architecture string) bool { return architecture == runtime.GOARCH }), "vet", "./...")
 					if err != nil {
 						return err
 					}
 
-					err = gochecker.OutsideImports(log, repository, nil, nil, "./...")
+					err = checkrunner.OutsideImports(log, repository, nil, nil, "./...")
 					if err != nil {
 						return fmt.Errorf("check the imports: %w", err)
 					}
 
-					return gochecker.Run(log, repository, nil, "go", "run", "golang.org/x/vuln/cmd/govulncheck@latest", "./...")
+					return checkrunner.Run(log, repository, nil, "go", "run", "golang.org/x/vuln/cmd/govulncheck@latest", "./...")
 				}},
 				{Name: "go test ./...", Body: func(log io.Writer) error {
-					err := gochecker.Run(log, repository, nil, "go", "test", "./...")
+					err := checkrunner.Run(log, repository, nil, "go", "test", "./...")
 					if err != nil {
 						return fmt.Errorf("run the tests: %w", err)
 					}
@@ -56,12 +56,12 @@ func main() {
 					return nil
 				}},
 				{Name: "cross_builds", Body: func(log io.Writer) error {
-					return forEachArchitecture(log, gochecker.Architectures, "build", "./...")
+					return forEachArchitecture(log, checkrunner.Architectures(), "build", "./...")
 				}},
 			})
 		}
 
-		work, err := gochecker.WorkDirectory(map[string]string{repositoryName: "."})
+		work, err := checkrunner.WorkDirectory(map[string]string{repositoryName: "."})
 		if work != "" {
 			defer func() { _ = os.RemoveAll(work) }()
 		}
@@ -70,6 +70,6 @@ func main() {
 			return fmt.Errorf("prepare the work directory: %w", err)
 		}
 
-		return gochecker.RunUnprivileged(work, unprivilegedFlag, work)
+		return checkrunner.RunUnprivileged(work, unprivilegedFlag, work)
 	})
 }

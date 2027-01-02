@@ -1,4 +1,4 @@
-package gochecker_test
+package checkrunner_test
 
 import (
 	"archive/zip"
@@ -17,7 +17,7 @@ import (
 	"sync"
 	"testing"
 
-	gochecker "varuniyer.net/GoChecker"
+	checkrunner "varuniyer.net/CheckRunner"
 )
 
 // TestInParallelPrintsEachLogWholeAndFailsWithAFailedCheck runs twice, because InParallel prints to the standard output
@@ -26,13 +26,13 @@ import (
 func TestInParallelPrintsEachLogWholeAndFailsWithAFailedCheck(t *testing.T) {
 	t.Parallel()
 
-	const printingCopyVariable = "GOCHECKER_TEST_PRINTING_COPY"
+	const printingCopyVariable = "CHECKRUNNER_TEST_PRINTING_COPY"
 
 	if os.Getenv(printingCopyVariable) != "" {
 		// The second check ends first, and its log still follows the first check's.
 		release := make(chan struct{})
 
-		err := gochecker.InParallel([]gochecker.Check{
+		err := checkrunner.InParallel([]checkrunner.Check{
 			{Name: "slow", Body: func(log io.Writer) error {
 				<-release
 
@@ -52,7 +52,7 @@ func TestInParallelPrintsEachLogWholeAndFailsWithAFailedCheck(t *testing.T) {
 			t.Error("InParallel passed with a failed check.")
 		}
 
-		err = gochecker.InParallel([]gochecker.Check{{Name: "passing", Body: func(io.Writer) error { return nil }}})
+		err = checkrunner.InParallel([]checkrunner.Check{{Name: "passing", Body: func(io.Writer) error { return nil }}})
 		if err != nil {
 			t.Errorf("A passed check gave the error %v.", err)
 		}
@@ -67,7 +67,7 @@ func TestInParallelPrintsEachLogWholeAndFailsWithAFailedCheck(t *testing.T) {
 
 	var printed strings.Builder
 
-	err = gochecker.Run(
+	err = checkrunner.Run(
 		&printed, "", []string{printingCopyVariable + "=selected"}, running, "-test.run=^"+t.Name()+"$", "-test.count=1")
 	// The test program's verdict follows the lines of InParallel.
 	if err != nil || !strings.HasPrefix(printed.String(), "=== The check slow passed.\nthe slow check's line\n"+
@@ -84,7 +84,7 @@ func TestCommandsRunInTheirDirectoryWithTheirEnvironment(t *testing.T) {
 
 	var log strings.Builder
 
-	output, err := gochecker.CapturedOutput(&log, directory, []string{"ADDED=value"},
+	output, err := checkrunner.CapturedOutput(&log, directory, []string{"ADDED=value"},
 		"sh", "-c", "pwd; echo $ADDED; echo logged >&2; echo")
 	if err != nil || output != directory+"\nvalue" || log.String() != "logged\n" {
 		t.Errorf("CapturedOutput returned %q and logged %q with the error %v.", output, log.String(), err)
@@ -92,7 +92,7 @@ func TestCommandsRunInTheirDirectoryWithTheirEnvironment(t *testing.T) {
 
 	log.Reset()
 
-	err = gochecker.Run(&log, directory, nil, "sh", "-c", "echo printed; echo logged >&2; exit 3")
+	err = checkrunner.Run(&log, directory, nil, "sh", "-c", "echo printed; echo logged >&2; exit 3")
 	if err == nil || err.Error() != "sh -c echo printed; echo logged >&2; exit 3: exit status 3" ||
 		log.String() != "printed\nlogged\n" {
 		t.Errorf("Run logged %q with the error %v.", log.String(), err)
@@ -148,7 +148,7 @@ func TestOutsideImportsAdmitsExactlyTheNamedPackages(t *testing.T) {
 	} {
 		var log strings.Builder
 
-		err := gochecker.OutsideImports(&log, filepath.Join(work, test.module),
+		err := checkrunner.OutsideImports(&log, filepath.Join(work, test.module),
 			[]string{"GOPROXY=off", "GOFLAGS=-mod=readonly"}, test.admitted, ".")
 		if (err == nil) != test.passes {
 			t.Errorf("The module %s with the admitted packages %q gave the error %v and the log %q.",
@@ -257,12 +257,12 @@ func TestUpdateModulesNamesTheUnreplacedModulesAlone(t *testing.T) {
 
 	var log strings.Builder
 
-	err := gochecker.UpdateModules(&log, filepath.Join(work, importer), env)
+	err := checkrunner.UpdateModules(&log, filepath.Join(work, importer), env)
 	if err != nil {
 		t.Fatalf("UpdateModules gave the error %v and the log %q.", err, log.String())
 	}
 
-	updated, err := gochecker.CapturedOutput(&log, filepath.Join(work, importer), env, "go", "mod", "edit", "-print")
+	updated, err := checkrunner.CapturedOutput(&log, filepath.Join(work, importer), env, "go", "mod", "edit", "-print")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +286,7 @@ func TestUpdateModulesNamesTheUnreplacedModulesAlone(t *testing.T) {
 	}
 
 	// A newest release whose archive the proxy lacks stops the update, where go get -u would keep the older version.
-	err = gochecker.UpdateModules(&log, filepath.Join(work, stopped), env)
+	err = checkrunner.UpdateModules(&log, filepath.Join(work, stopped), env)
 	if err == nil {
 		t.Errorf("UpdateModules passed over a version without its archive, with the log %q.", log.String())
 	}
@@ -295,7 +295,7 @@ func TestUpdateModulesNamesTheUnreplacedModulesAlone(t *testing.T) {
 // TestTheCopyRunsInTheWorkDirectoryWithItsEnvironment runs twice. The test's run makes a work directory and runs a
 // copy of the test program, and the copy's run, which copyVariable selects, prints what it runs with.
 func TestTheCopyRunsInTheWorkDirectoryWithItsEnvironment(t *testing.T) {
-	const copyVariable, sourceName = "GOCHECKER_TEST_COPY", "source"
+	const copyVariable, sourceName = "CHECKRUNNER_TEST_COPY", "source"
 
 	variables := []string{"HOME", "TMPDIR", "CGO_ENABLED", "GOFLAGS", "GOPATH", "GOCACHE", "GOMODCACHE", "XDG_CACHE_HOME"}
 
@@ -340,7 +340,7 @@ func TestTheCopyRunsInTheWorkDirectoryWithItsEnvironment(t *testing.T) {
 		t.Setenv(name, "the test's "+name)
 	}
 
-	work, err := gochecker.WorkDirectory(map[string]string{sourceName: source})
+	work, err := checkrunner.WorkDirectory(map[string]string{sourceName: source})
 	if work != "" {
 		t.Cleanup(func() { _ = os.RemoveAll(work) })
 	}
@@ -350,10 +350,10 @@ func TestTheCopyRunsInTheWorkDirectoryWithItsEnvironment(t *testing.T) {
 	}
 
 	// The test runs in this module's directory, which the work directory holds as a copy beside the source's.
-	for original, copied := range map[string]string{source: sourceName, ".": "GoChecker"} {
+	for original, copied := range map[string]string{source: sourceName, ".": "CheckRunner"} {
 		var differences strings.Builder
 
-		err = gochecker.Run(&differences, "", nil, "diff", "-r", original, filepath.Join(work, copied))
+		err = checkrunner.Run(&differences, "", nil, "diff", "-r", original, filepath.Join(work, copied))
 		if err != nil {
 			t.Errorf("The copy %s differs from %s with the error %v: %s", copied, original, err, differences.String())
 		}
@@ -367,7 +367,7 @@ func TestTheCopyRunsInTheWorkDirectoryWithItsEnvironment(t *testing.T) {
 	saved := os.Stdout
 	os.Stdout = write
 	testFilter := "-test.run=^" + t.Name() + "$"
-	err = gochecker.RunUnprivileged(work, testFilter, "-test.count=1")
+	err = checkrunner.RunUnprivileged(work, testFilter, "-test.count=1")
 	os.Stdout = saved
 
 	if err != nil {
@@ -403,8 +403,8 @@ func TestTheCopyRunsInTheWorkDirectoryWithItsEnvironment(t *testing.T) {
 
 	expected := map[string]string{
 		"program": filepath.Join(work, "check-program"), "arguments": testFilter + " -test.count=1",
-		"user": strconv.Itoa(user), "HOME": filepath.Join(work, gochecker.HomeName),
-		"TMPDIR": filepath.Join(work, gochecker.TemporaryName), "CGO_ENABLED": "0",
+		"user": strconv.Itoa(user), "HOME": filepath.Join(work, checkrunner.HomeName),
+		"TMPDIR": filepath.Join(work, checkrunner.TemporaryName), "CGO_ENABLED": "0",
 		"GOFLAGS": "-trimpath -buildvcs=false",
 	}
 	if !maps.Equal(observed, expected) {
@@ -412,8 +412,10 @@ func TestTheCopyRunsInTheWorkDirectoryWithItsEnvironment(t *testing.T) {
 	}
 
 	// ls -n prints a file's numeric owner as its third field.
-	for _, name := range []string{"", gochecker.HomeName, gochecker.TemporaryName, sourceName + "/file", "GoChecker"} {
-		listed, err := gochecker.CapturedOutput(io.Discard, work, nil, "ls", "-dn", filepath.Join(work, name))
+	for _, name := range []string{
+		"", checkrunner.HomeName, checkrunner.TemporaryName, sourceName + "/file", "CheckRunner",
+	} {
+		listed, err := checkrunner.CapturedOutput(io.Discard, work, nil, "ls", "-dn", filepath.Join(work, name))
 		if fields := strings.Fields(listed); err != nil || len(fields) < 3 || fields[2] != strconv.Itoa(user) {
 			t.Errorf("ls printed %q for %q of the work directory with the error %v, "+
 				"and the test expects user %d to own it.", listed, name, err, user)
