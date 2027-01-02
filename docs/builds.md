@@ -1,6 +1,6 @@
 # Builds
 
-`go run ./check` runs every check on a copy of the repository, with the newest stable Go. Started as root on a throwaway Fedora instance, it runs them as user nobody. [`check/`](../check/main.go) holds the commands of each check.
+`go run ./check` runs its checks on a copy of the repository, with the newest stable Go. Started as root on a throwaway Fedora instance, it runs them as user nobody. [`check/`](../check/main.go) holds the commands of each check. The CI of [KMSign](https://github.com/varuniyer/KMSign) runs my StaticChecker on this repository before the check command, on the same instance. StaticChecker checks the formatting and vets the code for that instance's architecture. The check command vets the code for each architecture of `Architectures` other than that one.
 
 checks_test.go requires the lines that `InParallel` prints for a passed and a failed check, in the order of the list. It requires the directory, environment, output, and failure of `Run` and `CapturedOutput`. It runs `OutsideImports` on three scratch modules, one of which imports a package that the check leaves out.
 

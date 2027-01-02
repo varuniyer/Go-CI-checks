@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 
 	gochecker "varuniyer.net/GoChecker"
 )
@@ -18,8 +20,8 @@ func main() {
 	gochecker.ExitOnFailure(func() error {
 		if len(os.Args) == 3 && os.Args[1] == unprivilegedFlag {
 			repository := filepath.Join(os.Args[2], repositoryName)
-			forEachArchitecture := func(log io.Writer, arguments ...string) error {
-				for _, architecture := range gochecker.Architectures {
+			forEachArchitecture := func(log io.Writer, architectures []string, arguments ...string) error {
+				for _, architecture := range architectures {
 					err := gochecker.Run(log, repository, []string{"GOARCH=" + architecture}, "go", arguments...)
 					if err != nil {
 						return fmt.Errorf("for %s: %w", architecture, err)
@@ -31,12 +33,9 @@ func main() {
 
 			return gochecker.InParallel([]gochecker.Check{
 				{Name: "static_checks", Body: func(log io.Writer) error {
-					err := gochecker.Gofmt(log, repository)
-					if err != nil {
-						return fmt.Errorf("check the formatting: %w", err)
-					}
-
-					err = forEachArchitecture(log, "vet", "./...")
+					// StaticChecker vets the code for runtime.GOARCH.
+					err := forEachArchitecture(log, slices.DeleteFunc(slices.Clone(gochecker.Architectures),
+						func(architecture string) bool { return architecture == runtime.GOARCH }), "vet", "./...")
 					if err != nil {
 						return err
 					}
@@ -56,7 +55,9 @@ func main() {
 
 					return nil
 				}},
-				{Name: "cross_builds", Body: func(log io.Writer) error { return forEachArchitecture(log, "build", "./...") }},
+				{Name: "cross_builds", Body: func(log io.Writer) error {
+					return forEachArchitecture(log, gochecker.Architectures, "build", "./...")
+				}},
 			})
 		}
 
