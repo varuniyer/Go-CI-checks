@@ -243,21 +243,6 @@ func RunUnprivileged(work string, arguments ...string) error {
 	return RunPrepared(command)
 }
 
-// Gofmt fails when the gofmt of the Go release on PATH would change a file of the directory.
-func Gofmt(log io.Writer, directory string) error {
-	goroot, err := CapturedOutput(log, directory, nil, "go", "env", "GOROOT")
-	if err != nil {
-		return err
-	}
-
-	unformatted, err := CapturedOutput(log, directory, nil, goroot+"/bin/gofmt", "-l", ".")
-	if err == nil && unformatted != "" {
-		err = errors.New("gofmt would change these files: " + unformatted)
-	}
-
-	return err
-}
-
 // UpdateModules brings each module that the directory's go.mod requires and leaves unreplaced to its newest release,
 // with each module that such a release brings in, and tidies go.mod. It names those modules to go get, because
 // go get -u asks the module proxy about a replaced module too and raises its version.

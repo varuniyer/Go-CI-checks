@@ -8,7 +8,7 @@
 
 `RunUnprivileged` copies the running program, which `os.Executable` names, into the work directory and runs the copy with the given arguments. Its `HOME` and `TMPDIR` are inside the work directory. It runs with `GOPATH`, `GOCACHE`, `GOMODCACHE`, and `XDG_CACHE_HOME` unset. When root runs it, the copy starts through util-linux's `setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs`, so it runs as user nobody with nobody's primary group alone and `no_new_privs` set. Another user's copy runs directly, as that user. A check command therefore runs itself again with an argument that selects the checks of the copy.
 
-`Gofmt` fails when the gofmt of the Go release on `PATH` would change a file of a directory. `Architectures` holds `arm64` and `amd64`.
+`Architectures` holds `arm64` and `amd64`.
 
 `UpdateModules` brings the modules of a directory's go.mod to their newest releases, for a check that tests with them. It reads go.mod with `go mod edit -json`, names each required module that go.mod leaves unreplaced to `go get` with `@upgrade`, and then runs `go mod tidy`. A newer release can bring a module into go.mod that no earlier pass named, and the function repeats the three commands until a pass finds no such module. A replaced module keeps its version, and the go command sends no request about it. The function names the modules because `go get -u` asks the module proxy about a replaced module too and raises its version once the proxy holds a newer one. A newest release that the go command cannot fetch fails the update, where `go get -u` keeps the older version, so a check that passes has tested the newest release of each module that the function named. The function takes an environment as `Run` does.
 
