@@ -20,53 +20,60 @@ import (
 	gochecker "varuniyer.net/GoChecker"
 )
 
+// TestInParallelPrintsEachLogWholeAndFailsWithAFailedCheck runs twice, because InParallel prints to the standard output
+// of its process. The test's run reads what a copy of the test program prints, and the copy's run, which
+// printingCopyVariable selects, calls InParallel.
 func TestInParallelPrintsEachLogWholeAndFailsWithAFailedCheck(t *testing.T) {
-	read, write, err := os.Pipe()
+	t.Parallel()
+
+	const printingCopyVariable = "GOCHECKER_TEST_PRINTING_COPY"
+
+	if os.Getenv(printingCopyVariable) != "" {
+		// The second check ends first, and its log still follows the first check's.
+		release := make(chan struct{})
+
+		err := gochecker.InParallel([]gochecker.Check{
+			{Name: "slow", Body: func(log io.Writer) error {
+				<-release
+
+				_, _ = fmt.Fprintln(log, "the slow check's line")
+
+				return nil
+			}},
+			{Name: "failing", Body: func(log io.Writer) error {
+				defer close(release)
+
+				_, _ = fmt.Fprintln(log, "the failing check's line")
+
+				return errors.New("the failing check's error")
+			}},
+		})
+		if err == nil {
+			t.Error("InParallel passed with a failed check.")
+		}
+
+		err = gochecker.InParallel([]gochecker.Check{{Name: "passing", Body: func(io.Writer) error { return nil }}})
+		if err != nil {
+			t.Errorf("A passed check gave the error %v.", err)
+		}
+
+		return
+	}
+
+	running, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	saved := os.Stdout
-	os.Stdout = write
-	// The second check ends first, and its log still follows the first check's.
-	release := make(chan struct{})
-	failure := gochecker.InParallel([]gochecker.Check{
-		{Name: "slow", Body: func(log io.Writer) error {
-			<-release
+	var printed strings.Builder
 
-			_, _ = fmt.Fprintln(log, "the slow check's line")
-
-			return nil
-		}},
-		{Name: "failing", Body: func(log io.Writer) error {
-			defer close(release)
-
-			_, _ = fmt.Fprintln(log, "the failing check's line")
-
-			return errors.New("the failing check's error")
-		}},
-	})
-	os.Stdout = saved
-
-	err = write.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	printed, err := io.ReadAll(read)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	want := "=== The check slow passed.\nthe slow check's line\n" +
-		"=== The check failing failed.\nthe failing check's line\nthe failing check's error\n"
-	if string(printed) != want || failure == nil {
-		t.Errorf("InParallel printed %q with the error %v.", printed, failure)
-	}
-
-	err = gochecker.InParallel([]gochecker.Check{{Name: "passing", Body: func(io.Writer) error { return nil }}})
-	if err != nil {
-		t.Errorf("A passed check gave the error %v.", err)
+	err = gochecker.Run(
+		&printed, "", []string{printingCopyVariable + "=selected"}, running, "-test.run=^"+t.Name()+"$", "-test.count=1")
+	// The test program's verdict follows the lines of InParallel.
+	if err != nil || !strings.HasPrefix(printed.String(), "=== The check slow passed.\nthe slow check's line\n"+
+		"=== The check failing failed.\nthe failing check's line\nthe failing check's error\n"+
+		"=== The check passing passed.\n") {
+		t.Errorf("The copy printed %q with the error %v.", printed.String(), err)
 	}
 }
 
